@@ -25,8 +25,7 @@ export function DashboardPage() {
     fansActive,
     mode,
     fans,
-    updateFan,
-    setMode,
+    sendCommand,
   } = useScadaStore()
 
   const tempStatus = getTemperatureStatus(temperature)
@@ -34,29 +33,26 @@ export function DashboardPage() {
   const systemStatus = getSystemStatus(temperature, pressure)
   const systemLabel = getSystemStatusLabel(systemStatus)
 
-  // In a real app, these would send via WebSocket
   const handleToggleFan = (fanId: number, newStatus: boolean) => {
-    const _command: WsOutgoing = {
+    const command: WsOutgoing = {
       action: "toggle_fan",
       fanId,
       status: newStatus,
     }
-    // sendCommand(command) — uncomment when connected to Node-RED
-    updateFan(fanId, newStatus, "MANUAL")
+    sendCommand(command)
     const fan = fans.find((f) => f.id === fanId)
     toast.info(
-      `${fan?.name ?? `FAN-${fanId}`} ${newStatus ? "encendido" : "apagado"} manualmente`,
+      `${fan?.name ?? `FAN-${fanId}`} comando de ${newStatus ? "encendido" : "apagado"} enviado`,
     )
   }
 
   const handleSetMode = (newMode: "AUTO" | "MANUAL") => {
-    const _command: WsOutgoing = {
+    const command: WsOutgoing = {
       action: "set_mode",
       mode: newMode,
     }
-    // sendCommand(command) — uncomment when connected to Node-RED
-    setMode(newMode)
-    toast.info(`Modo cambiado a ${newMode}`)
+    sendCommand(command)
+    toast.info(`Comando de cambio a modo ${newMode} enviado`)
   }
 
   return (

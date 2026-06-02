@@ -1,0 +1,152 @@
+[
+    {
+        "id": "scada_flow_tab",
+        "type": "tab",
+        "label": "SCADA Torre de Enfriamiento",
+        "disabled": false,
+        "info": ""
+    },
+    {
+        "id": "ws_config_server",
+        "type": "websocket-listener",
+        "path": "/ws/scada",
+        "wholemsg": "false"
+    },
+    {
+        "id": "ws_in_node",
+        "type": "websocket in",
+        "z": "scada_flow_tab",
+        "name": "WebSocket Cliente",
+        "server": "ws_config_server",
+        "client": "",
+        "x": 140,
+        "y": 100,
+        "wires": [
+            [
+                "command_handler_node"
+            ]
+        ]
+    },
+    {
+        "id": "command_handler_node",
+        "type": "function",
+        "z": "scada_flow_tab",
+        "name": "Manejador de Comandos",
+        "func": "let data;\ntry {\n    data = typeof msg.payload === \"string\" ? JSON.parse(msg.payload) : msg.payload;\n} catch (e) {\n    node.warn(\"Error parsing incoming JSON: \" + msg.payload);\n    return null;\n}\n\nif (!data) return null;\n\n// Obtener estado actual del flujo\nlet temp = flow.get(\"temperature\") || 45.0;\nlet pressure = flow.get(\"pressure\") || 5.0;\nlet mode = flow.get(\"mode\") || \"AUTO\";\nlet fans = flow.get(\"fans\") || [];\n\nlet outgoingMessages = [];\n\n// Manejar latido de conexión\nif (data.action === \"heartbeat\") {\n    node.status({ fill: \"green\", shape: \"ring\", text: \"Heartbeat recibido\" });\n    return null;\n}\n\n// Sincronización de estado inicial al conectarse un cliente\nif (data.action === \"sync\") {\n    let activeFansCount = fans.filter(f => f.status).length;\n    outgoingMessages.push({\n        payload: JSON.stringify({\n            type: \"telemetry\",\n            temperature: temp,\n            pressure: pressure,\n            fansActive: activeFansCount,\n            mode: mode\n        })\n    });\n\n    fans.forEach(fan => {\n        outgoingMessages.push({\n            payload: JSON.stringify({\n                type: \"fan_update\",\n                fanId: fan.id,\n                status: fan.status,\n                mode: fan.mode\n            })\n        });\n    });\n\n    node.status({ fill: \"green\", shape: \"dot\", text: \"Cliente sincronizado\" });\n}\n\n// Cambio de modo AUTO / MANUAL\nif (data.action === \"set_mode\") {\n    let newMode = data.mode; // \"AUTO\" o \"MANUAL\"\n    flow.set(\"mode\", newMode);\n    \n    // Actualizar todos los ventiladores a este modo\n    fans.forEach(fan => {\n        fan.mode = newMode;\n    });\n    flow.set(\"fans\", fans);\n    \n    // Generar alerta informativa de cambio de modo\n    let timestamp = new Date().toISOString();\n    outgoingMessages.push({\n        payload: JSON.stringify({\n            type: \"alarm\",\n            severity: \"INFO\",\n            message: `Modo de operación cambiado a ${newMode} por operador`,\n            timestamp: timestamp\n        })\n    });\n\n    // Enviar telemetría instantánea con el nuevo modo\n    let activeFansCount = fans.filter(f => f.status).length;\n    outgoingMessages.push({\n        payload: JSON.stringify({\n            type: \"telemetry\",\n            temperature: temp,\n            pressure: pressure,\n            fansActive: activeFansCount,\n            mode: newMode\n        })\n    });\n\n    // Actualizar ventiladores en el cliente\n    fans.forEach(fan => {\n        outgoingMessages.push({\n            payload: JSON.stringify({\n                type: \"fan_update\",\n                fanId: fan.id,\n                status: fan.status,\n                mode: newMode\n            })\n        });\n    });\n\n    node.status({ fill: \"green\", shape: \"dot\", text: `Modo establecido a ${newMode}` });\n}\n\n// Activación o desactivación manual de un ventilador\nif (data.action === \"toggle_fan\") {\n    let fanId = data.fanId;\n    let status = data.status; // true o false\n    \n    if (mode === \"MANUAL\") {\n        let fan = fans.find(f => f.id === fanId);\n        if (fan) {\n            fan.status = status;\n            flow.set(\"fans\", fans);\n            \n            // Confirmación de actualización del ventilador\n            outgoingMessages.push({\n                payload: JSON.stringify({\n                    type: \"fan_update\",\n                    fanId: fan.id,\n                    status: fan.status,\n                    mode: \"MANUAL\"\n                })\n            });\n            \n            // Enviar telemetría instantánea para reflejar el total de ventiladores activos\n            let activeFansCount = fans.filter(f => f.status).length;\n            outgoingMessages.push({\n                payload: JSON.stringify({\n                    type: \"telemetry\",\n                    temperature: temp,\n                    pressure: pressure,\n                    fansActive: activeFansCount,\n                    mode: \"MANUAL\"\n                })\n            });\n            \n            node.status({ fill: \"blue\", shape: \"dot\", text: `Ventilador-${fanId} establecido a ${status ? 'ON' : 'OFF'}` });\n        }\n    } else {\n        node.status({ fill: \"red\", shape: \"ring\", text: \"Comando ignorado: Modo es AUTO\" });\n    }\n}\n\nreturn [ outgoingMessages ];",
+        "outputs": 1,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 410,
+        "y": 100,
+        "wires": [
+            [
+                "ws_out_node"
+            ]
+        ]
+    },
+    {
+        "id": "ws_out_node",
+        "type": "websocket out",
+        "z": "scada_flow_tab",
+        "name": "WebSocket Emisor",
+        "server": "ws_config_server",
+        "client": "",
+        "x": 680,
+        "y": 160,
+        "wires": []
+    },
+    {
+        "id": "tick_inject_node",
+        "type": "inject",
+        "z": "scada_flow_tab",
+        "name": "Ciclo 2s",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "2",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 130,
+        "y": 220,
+        "wires": [
+            [
+                "sim_control_loop_node"
+            ]
+        ]
+    },
+    {
+        "id": "sim_control_loop_node",
+        "type": "function",
+        "z": "scada_flow_tab",
+        "name": "Simulación y Control",
+        "func": "let temp = flow.get(\"temperature\") || 45.0;\nlet pressure = flow.get(\"pressure\") || 5.0;\nlet mode = flow.get(\"mode\") || \"AUTO\";\nlet fans = flow.get(\"fans\") || [];\nlet alarmsActive = flow.get(\"alarmsActive\") || {};\n\n// 1. Contar ventiladores activos actualmente\nlet activeFansCount = fans.filter(f => f.status).length;\n\n// 2. Simulación Termodinámica de Lazo Cerrado:\n// - El calor del proceso aumenta la temperatura constantemente en +0.5 °C.\n// - Cada ventilador activo produce un enfriamiento de -0.1 °C.\n// - Punto de equilibrio térmico = 5 ventiladores activos (+0.5 - 5 * 0.1 = 0).\nlet tempChange = 0.5 - (activeFansCount * 0.1);\n// Añadir ruido aleatorio de proceso\ntempChange += (Math.random() - 0.5) * 0.2;\ntemp += tempChange;\n\n// Límites del sistema de temperatura\ntemp = Math.max(20.0, Math.min(100.0, temp));\ntemp = Math.round(temp * 10) / 10;\n\n// Simulación de presión: fluctúa idealmente en 5.0 bar.\n// Si la temperatura sube, la presión sube debido a la expansión térmica, con ruido aleatorio\nlet basePressure = 5.0 + (temp - 45.0) * 0.08;\npressure = basePressure + (Math.random() - 0.5) * 0.4;\npressure = Math.max(0.5, Math.min(10.0, pressure));\npressure = Math.round(pressure * 100) / 100;\n\n// Guardar variables actualizadas en el contexto\nflow.set(\"temperature\", temp);\nflow.set(\"pressure\", pressure);\n\nlet outgoingMessages = [];\n\n// 3. Lógica de Control Automático (si el modo es AUTO)\nif (mode === \"AUTO\") {\n    let fanStateChanged = false;\n    \n    // Evaluar ventiladores de baja temperatura (1 a 8)\n    // Umbral de temperatura para cada ventilador i: de 40 °C a 60 °C\n    for (let i = 0; i < 8; i++) {\n        let fan = fans[i];\n        let threshold = 40.0 + (i / 8) * 20.0;\n        let shouldBeOn = temp >= threshold;\n        \n        if (fan.status !== shouldBeOn || fan.mode !== \"AUTO\") {\n            fan.status = shouldBeOn;\n            fan.mode = \"AUTO\";\n            fanStateChanged = true;\n            \n            outgoingMessages.push({\n                payload: JSON.stringify({\n                    type: \"fan_update\",\n                    fanId: fan.id,\n                    status: fan.status,\n                    mode: \"AUTO\"\n                })\n            });\n        }\n    }\n    \n    // Evaluar ventiladores de alta temperatura (9 y 10)\n    // Umbral de temperatura para cada ventilador de alta: de 60 °C a 70 °C\n    for (let i = 8; i < 10; i++) {\n        let fan = fans[i];\n        let highIdx = fan.id - 8;\n        let threshold = 60.0 + ((highIdx - 1) / 2) * 20.0;\n        let shouldBeOn = temp >= threshold;\n        \n        if (fan.status !== shouldBeOn || fan.mode !== \"AUTO\") {\n            fan.status = shouldBeOn;\n            fan.mode = \"AUTO\";\n            fanStateChanged = true;\n            \n            outgoingMessages.push({\n                payload: JSON.stringify({\n                    type: \"fan_update\",\n                    fanId: fan.id,\n                    status: fan.status,\n                    mode: \"AUTO\"\n                })\n            });\n        }\n    }\n    \n    if (fanStateChanged) {\n        flow.set(\"fans\", fans);\n        activeFansCount = fans.filter(f => f.status).length;\n    }\n}\n\n// 4. Armar paquete de telemetría periódico\nlet telemetryPayload = {\n    type: \"telemetry\",\n    temperature: temp,\n    pressure: pressure,\n    fansActive: activeFansCount,\n    mode: mode\n};\n\noutgoingMessages.push({\n    payload: JSON.stringify(telemetryPayload)\n});\n\n// 5. Sistema de Monitoreo de Alarmas\nlet timestamp = new Date().toISOString();\n\n// Alarmas de Temperatura\nif (temp >= 80.0) {\n    if (!alarmsActive.tempCritical) {\n        alarmsActive.tempCritical = true;\n        outgoingMessages.push({\n            payload: JSON.stringify({\n                type: \"alarm\",\n                severity: \"CRITICAL\",\n                message: `Temperatura crítica detectada: ${temp}°C (Límite: 80°C)`,\n                timestamp: timestamp\n            })\n        });\n    }\n} else {\n    alarmsActive.tempCritical = false;\n}\n\nif (temp >= 60.0 && temp < 80.0) {\n    if (!alarmsActive.tempWarning) {\n        alarmsActive.tempWarning = true;\n        outgoingMessages.push({\n            payload: JSON.stringify({\n                type: \"alarm\",\n                severity: \"WARNING\",\n                message: `Temperatura elevada en zona HIGH TEMP: ${temp}°C`,\n                timestamp: timestamp\n            })\n        });\n    }\n} else if (temp < 57.0) {\n    alarmsActive.tempWarning = false;\n}\n\n// Alarmas de Presión (Rango de operación óptimo: 3.0 a 7.0 bar)\nif (pressure > 7.0) {\n    if (!alarmsActive.pressCriticalHigh) {\n        alarmsActive.pressCriticalHigh = true;\n        outgoingMessages.push({\n            payload: JSON.stringify({\n                type: \"alarm\",\n                severity: \"CRITICAL\",\n                message: `Presión excede límite crítico superior: ${pressure} bar (Máx: 7.0)`,\n                timestamp: timestamp\n            })\n        });\n    }\n} else {\n    alarmsActive.pressCriticalHigh = false;\n}\n\nif (pressure < 3.0) {\n    if (!alarmsActive.pressCriticalLow) {\n        alarmsActive.pressCriticalLow = true;\n        outgoingMessages.push({\n            payload: JSON.stringify({\n                type: \"alarm\",\n                severity: \"CRITICAL\",\n                message: `Presión inferior al límite crítico mínimo: ${pressure} bar (Mín: 3.0)`,\n                timestamp: timestamp\n            })\n        });\n    }\n} else {\n    alarmsActive.pressCriticalLow = false;\n}\n\nif (pressure > 6.0 && pressure <= 7.0) {\n    if (!alarmsActive.pressWarningHigh) {\n        alarmsActive.pressWarningHigh = true;\n        outgoingMessages.push({\n            payload: JSON.stringify({\n                type: \"alarm\",\n                severity: \"WARNING\",\n                message: `Presión elevada - advertencia: ${pressure} bar`,\n                timestamp: timestamp\n            })\n        });\n    }\n} else if (pressure <= 5.8) {\n    alarmsActive.pressWarningHigh = false;\n}\n\nif (pressure < 4.0 && pressure >= 3.0) {\n    if (!alarmsActive.pressWarningLow) {\n        alarmsActive.pressWarningLow = true;\n        outgoingMessages.push({\n            payload: JSON.stringify({\n                type: \"alarm\",\n                severity: \"WARNING\",\n                message: `Presión baja - advertencia: ${pressure} bar`,\n                timestamp: timestamp\n            })\n        });\n    }\n} else if (pressure >= 4.2) {\n    alarmsActive.pressWarningLow = false;\n}\n\nflow.set(\"alarmsActive\", alarmsActive);\n\nnode.status({ fill: \"blue\", shape: \"ring\", text: `T:${temp}°C P:${pressure}bar F:${activeFansCount}` });\n\nreturn [ outgoingMessages ];",
+        "outputs": 1,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 400,
+        "y": 220,
+        "wires": [
+            [
+                "ws_out_node"
+            ]
+        ]
+    },
+    {
+        "id": "init_inject_node",
+        "type": "inject",
+        "z": "scada_flow_tab",
+        "name": "Inicialización",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": true,
+        "onceDelay": 0.5,
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 130,
+        "y": 320,
+        "wires": [
+            [
+                "init_state_node"
+            ]
+        ]
+    },
+    {
+        "id": "init_state_node",
+        "type": "function",
+        "z": "scada_flow_tab",
+        "name": "Inicializar Estado",
+        "func": "// Inicialización de variables del flujo\nif (flow.get(\"temperature\") === undefined) {\n    flow.set(\"temperature\", 45.0);\n}\nif (flow.get(\"pressure\") === undefined) {\n    flow.set(\"pressure\", 5.0);\n}\nif (flow.get(\"mode\") === undefined) {\n    flow.set(\"mode\", \"AUTO\");\n}\n\n// Inicialización de los 10 ventiladores\nlet fans = flow.get(\"fans\");\nif (fans === undefined) {\n    fans = [];\n    for (let i = 1; i <= 10; i++) {\n        fans.push({\n            id: i,\n            name: `FAN-${String(i).padStart(2, \"0\")}`,\n            type: i <= 8 ? \"LOW_TEMP\" : \"HIGH_TEMP\",\n            status: false,\n            mode: \"AUTO\"\n        });\n    }\n    flow.set(\"fans\", fans);\n}\n\n// Rastreo de alarmas activas para evitar spammear el mismo mensaje\nif (flow.get(\"alarmsActive\") === undefined) {\n    flow.set(\"alarmsActive\", {\n        tempCritical: false,\n        tempWarning: false,\n        pressCriticalHigh: false,\n        pressCriticalLow: false,\n        pressWarningHigh: false,\n        pressWarningLow: false\n    });\n}\n\nnode.status({ fill: \"green\", shape: \"dot\", text: \"Estado inicializado\" });\nreturn null;",
+        "outputs": 1,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 400,
+        "y": 320,
+        "wires": []
+    }
+]

@@ -19,8 +19,15 @@ const NAV_ITEMS = [
 ]
 
 export function ScadaLayout() {
-  const { temperature, pressure, alarms, soundEnabled, toggleSound } =
-    useScadaStore()
+  const {
+    temperature,
+    pressure,
+    alarms,
+    soundEnabled,
+    toggleSound,
+    mockMode,
+    setMockMode,
+  } = useScadaStore()
   const [clock, setClock] = useState(new Date())
 
   const activeAlarmCount = alarms.filter((a) => a.status === "ACTIVE").length
@@ -114,6 +121,22 @@ export function ScadaLayout() {
             ) : (
               <VolumeOff className="size-4" />
             )}
+          </button>
+
+          {/* Mock/Live Toggle */}
+          <button
+            onClick={() => setMockMode(!mockMode)}
+            className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-semibold tracking-wide border transition-all duration-300 ${
+              mockMode
+                ? "bg-[var(--scada-warning)]/10 text-[var(--scada-warning)] border-[var(--scada-warning)]/20 hover:bg-[var(--scada-warning)]/20 cursor-pointer"
+                : "bg-[var(--scada-active)]/10 text-[var(--scada-active)] border-[var(--scada-active)]/20 hover:bg-[var(--scada-active)]/25 cursor-pointer shadow-[0_0_10px_-2px_var(--scada-glow-green)]"
+            }`}
+            title={mockMode ? "Cambiar a modo real (Node-RED)" : "Cambiar a modo simulador"}
+          >
+            <span
+              className={`size-1.5 rounded-full bg-current ${!mockMode ? "animate-pulse" : ""}`}
+            />
+            {mockMode ? "SIMULADOR" : "LIVE WS"}
           </button>
 
           {/* Connection Indicator */}

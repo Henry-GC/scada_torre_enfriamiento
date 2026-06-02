@@ -6,10 +6,12 @@ import { DashboardPage } from "@/pages/dashboard-page"
 import { AlarmsPage } from "@/pages/alarms-page"
 import { HistoryPage } from "@/pages/history-page"
 import { useScadaSocket } from "@/hooks/use-scada-socket"
+import { useScadaStore } from "@/stores/scada-store"
 
 function ScadaApp() {
-  // Initialize WebSocket connection (mock mode for development)
-  useScadaSocket(true)
+  // Initialize WebSocket connection (mode-dependent)
+  const mockMode = useScadaStore((s) => s.mockMode)
+  useScadaSocket(mockMode)
 
   return (
     <Routes>

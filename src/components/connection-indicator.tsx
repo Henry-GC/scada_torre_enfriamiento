@@ -38,17 +38,19 @@ export function ConnectionIndicator() {
 
   return (
     <Tooltip>
-      <TooltipTrigger asChild>
-        <div
-          className={`flex items-center gap-1.5 rounded-full px-2 py-1 ${c.color}`}
-        >
-          <span
-            className={`inline-flex size-2 rounded-full bg-current ${c.pulse ? "animate-pulse" : "animate-led-pulse"}`}
+      <TooltipTrigger
+        render={
+          <div
+            className={`flex items-center gap-1.5 rounded-full px-2 py-1 ${c.color}`}
           />
-          <Icon
-            className={`size-3.5 ${c.pulse ? "animate-spin" : ""} ${c.glow}`}
-          />
-        </div>
+        }
+      >
+        <span
+          className={`inline-flex size-2 rounded-full bg-current ${c.pulse ? "animate-pulse" : "animate-led-pulse"}`}
+        />
+        <Icon
+          className={`size-3.5 ${c.pulse ? "animate-spin" : ""} ${c.glow}`}
+        />
       </TooltipTrigger>
       <TooltipContent side="bottom">
         <p className="text-xs">{c.label}</p>

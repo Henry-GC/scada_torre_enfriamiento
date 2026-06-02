@@ -6,6 +6,7 @@ import type {
   Fan,
   HistoryRecord,
   SystemMode,
+  WsOutgoing,
 } from "@/types/scada"
 import { DEFAULT_FANS } from "@/lib/constants"
 
@@ -32,6 +33,12 @@ interface ScadaState {
 
   // Sound
   soundEnabled: boolean
+
+  // Mock Mode
+  mockMode: boolean
+
+  // WebSocket Command Sender
+  sendCommand: (command: WsOutgoing) => void
 }
 
 interface ScadaActions {
@@ -66,6 +73,10 @@ interface ScadaActions {
   // Sound
   toggleSound: () => void
 
+  // Mock Mode
+  setMockMode: (mockMode: boolean) => void
+  setSendCommand: (send: (command: WsOutgoing) => void) => void
+
   // Reset
   reset: () => void
 }
@@ -82,6 +93,8 @@ const initialState: ScadaState = {
   history: [],
   connectionStatus: "disconnected",
   soundEnabled: false,
+  mockMode: true,
+  sendCommand: () => {},
 }
 
 // ── Store ───────────────────────────────────────────────────────────────────
@@ -155,6 +168,10 @@ export const useScadaStore = create<ScadaStore>((set) => ({
   setMode: (mode) => set({ mode }),
 
   toggleSound: () => set((state) => ({ soundEnabled: !state.soundEnabled })),
+
+  setMockMode: (mockMode) => set({ mockMode }),
+
+  setSendCommand: (sendCommand) => set({ sendCommand }),
 
   reset: () => set(initialState),
 }))

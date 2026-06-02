@@ -27,7 +27,7 @@ import type { WsIncoming, WsOutgoing } from "@/types/scada"
  * - Automatic history recording every 60s
  */
 export function useScadaSocket(mockMode = true) {
-  const store = useScadaStore()
+  const store = useScadaStore.getState()
   const wsRef = useRef<WebSocket | null>(null)
   const reconnectAttempts = useRef(0)
   const reconnectTimeout = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -124,14 +124,25 @@ export function useScadaSocket(mockMode = true) {
     mockInterval.current = setInterval(() => {
       if (!isMounted.current) return
 
-      const telemetry = generateMockTelemetry()
-      handleMessage(telemetry)
+      const currentStoreMode = useScadaStore.getState().mode
+      const telemetry = {
+        ...generateMockTelemetry(),
+        mode: currentStoreMode,
+      }
 
-      // Update fans based on temperature
-      const fans = generateMockFans(telemetry.temperature)
-      fans.forEach((fan) => {
-        store.updateFan(fan.id, fan.status, fan.mode)
-      })
+      if (currentStoreMode === "AUTO") {
+        // Update fans based on temperature
+        const fans = generateMockFans(telemetry.temperature)
+        fans.forEach((fan) => {
+          store.updateFan(fan.id, fan.status, "AUTO")
+        })
+      } else {
+        // MANUAL mode: fansActive is the number of active fans in the store
+        const currentFans = useScadaStore.getState().fans
+        telemetry.fansActive = currentFans.filter((f) => f.status).length
+      }
+
+      handleMessage(telemetry)
 
       // Occasional mock alarm
       if (Math.random() > 0.97) {
@@ -164,7 +175,32 @@ export function useScadaSocket(mockMode = true) {
   }, [])
 
   // ── WebSocket Connection ────────────────────────────────────────────────
-  const connect = useCallback(() => {
+  function clearHeartbeat() {
+    if (heartbeatInterval.current) {
+      clearInterval(heartbeatInterval.current)
+      heartbeatInterval.current = null
+    }
+  }
+
+  function scheduleReconnect() {
+    if (reconnectAttempts.current >= WS_MAX_RECONNECT_ATTEMPTS) {
+      console.warn("[SCADA WS] Máximo de intentos de reconexión alcanzado")
+      return
+    }
+    const delay = Math.min(
+      WS_RECONNECT_INTERVAL * Math.pow(1.5, reconnectAttempts.current),
+      30000,
+    )
+    reconnectAttempts.current += 1
+    console.log(
+      `[SCADA WS] Reconectando en ${Math.round(delay / 1000)}s (intento ${reconnectAttempts.current})`,
+    )
+    reconnectTimeout.current = setTimeout(() => {
+      connect()
+    }, delay)
+  }
+
+  function connect() {
     if (!isMounted.current) return
     if (wsRef.current?.readyState === WebSocket.OPEN) return
 
@@ -179,6 +215,9 @@ export function useScadaSocket(mockMode = true) {
         reconnectAttempts.current = 0
         store.setConnectionStatus("connected")
         console.log("[SCADA WS] Conectado a", WS_URL)
+
+        // Request immediate state synchronization from Node-RED
+        ws.send(JSON.stringify({ action: "sync" }))
 
         // Start heartbeat
         heartbeatInterval.current = setInterval(() => {
@@ -216,47 +255,9 @@ export function useScadaSocket(mockMode = true) {
       store.setConnectionStatus("disconnected")
       scheduleReconnect()
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }
 
-  const scheduleReconnect = useCallback(() => {
-    if (reconnectAttempts.current >= WS_MAX_RECONNECT_ATTEMPTS) {
-      console.warn("[SCADA WS] Máximo de intentos de reconexión alcanzado")
-      return
-    }
-    const delay = Math.min(
-      WS_RECONNECT_INTERVAL * Math.pow(1.5, reconnectAttempts.current),
-      30000,
-    )
-    reconnectAttempts.current += 1
-    console.log(
-      `[SCADA WS] Reconectando en ${Math.round(delay / 1000)}s (intento ${reconnectAttempts.current})`,
-    )
-    reconnectTimeout.current = setTimeout(() => {
-      connect()
-    }, delay)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-
-  const clearHeartbeat = useCallback(() => {
-    if (heartbeatInterval.current) {
-      clearInterval(heartbeatInterval.current)
-      heartbeatInterval.current = null
-    }
-  }, [])
-
-  // ── Send Commands ───────────────────────────────────────────────────────
-  const sendCommand = useCallback((command: WsOutgoing) => {
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify(command))
-      console.log("[SCADA WS] Comando enviado:", command)
-    } else {
-      console.warn("[SCADA WS] No se puede enviar, socket no abierto")
-      toast.error("Sin conexión al servidor")
-    }
-  }, [])
-
-  const disconnect = useCallback(() => {
+  function disconnect() {
     if (reconnectTimeout.current) {
       clearTimeout(reconnectTimeout.current)
       reconnectTimeout.current = null
@@ -268,8 +269,38 @@ export function useScadaSocket(mockMode = true) {
       wsRef.current = null
     }
     store.setConnectionStatus("disconnected")
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }
+
+  // ── Send Commands ───────────────────────────────────────────────────────
+  const sendCommand = useCallback((command: WsOutgoing) => {
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify(command))
+      console.log("[SCADA WS] Comando enviado:", command)
+    } else if (mockMode) {
+      // Simular comportamiento local en modo mock
+      if (command.action === "toggle_fan") {
+        store.updateFan(command.fanId, command.status, "MANUAL")
+        console.log(`[MOCK WS] Toggled fan ${command.fanId} to ${command.status}`)
+      } else if (command.action === "set_mode") {
+        store.setMode(command.mode)
+        useScadaStore.getState().fans.forEach((fan) => {
+          store.updateFan(fan.id, fan.status, command.mode)
+        })
+        console.log(`[MOCK WS] Set mode to ${command.mode}`)
+      }
+    } else {
+      console.warn("[SCADA WS] No se puede enviar, socket no abierto")
+      toast.error("Sin conexión al servidor")
+    }
+  }, [mockMode, store])
+
+  // Register sendCommand in the store
+  useEffect(() => {
+    store.setSendCommand(sendCommand)
+    return () => {
+      store.setSendCommand(() => { })
+    }
+  }, [sendCommand, store])
 
   // ── Lifecycle ───────────────────────────────────────────────────────────
   useEffect(() => {
